@@ -99,7 +99,6 @@ namespace WhiteKnuckleTogether {
             // The menu's StatManager has just reloaded the save from disk, so the run's progression is already discarded.
             WKTProgressionGuard.RollbackAndRelease();
             new GameObject(nameof(WKTMainMenuUI)).AddComponent<WKTMainMenuUI>();
-            Network.JoinPendingLobby();
         }
 
         private void OnGameMainLoaded() {

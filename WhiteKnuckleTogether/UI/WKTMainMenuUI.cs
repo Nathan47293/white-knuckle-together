@@ -124,6 +124,8 @@ namespace WhiteKnuckleTogether {
             DumpHierarchyIfEnabled();
             WKT.Instance.Logger.LogInfo("Finished initializing main menu UI.");
             RunStage("restore the active session", RestoreActiveSession);
+            // Only now: joining opens the lobby, which needs the multiplayer campaign made above.
+            RunStage("join the lobby of a pending invite", WKT.Instance.Network.JoinPendingLobby);
             // A session that ended mid-run is explained once the menu it returned to is up.
             ShowSessionEndReason();
         }

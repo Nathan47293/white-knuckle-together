@@ -202,6 +202,8 @@ namespace WhiteKnuckleTogether {
             m_nextGrouping = Time.unscaledTime + 1f / GROUPING_RATE;
             if (IsHost)
                 UpdateGrouping();
+            else
+                ReconcileDoors();
             ReconcileAnimatedDoors();
         }
 
@@ -939,10 +941,12 @@ namespace WhiteKnuckleTogether {
                 m_groupStarts[(reference.Key, reference.Index)] = Time.unscaledTime;
             }
             if (!m_applied.Record(reference.Key, reference.Index, reference.LevelId, IsOnce(reference))) return;
+            // Before it runs here, as in OnHostInvoke: the doors it moves are sent as they move, and a client must have
+            // unlocked one by then.
+            BroadcastApplied(reference);
             DropWaitingExit(reference);
             Apply(reference, reference.Owner != null ? reference.Owner.transform : null, true);
             LockingLever(reference)?.SetLocked(true);
-            BroadcastApplied(reference);
         }
 
         /// <summary>
@@ -1125,16 +1129,26 @@ namespace WhiteKnuckleTogether {
             Buttons.SendAll(player);
         }
 
-        private static void SetDoor(UT_Door door, bool open) {
+        /// <summary>
+        /// Opens or closes a door. The game ignores both on a locked door, but a client follows the host's door whatever its own
+        /// lock says: the host's was not locked when it moved.
+        /// </summary>
+        private void SetDoor(UT_Door door, bool open) {
             if (door.IsOpen() == open) return;
+            var locked = door.locked;
             IsDriving = true;
             try {
+                if (!IsHost)
+                    door.locked = false;
                 if (open)
                     door.Open();
                 else
                     door.Close();
             }
             finally {
+                // Unless its own open or close event changed the lock.
+                if (!IsHost && !door.locked)
+                    door.locked = locked;
                 IsDriving = false;
             }
         }
@@ -1146,6 +1160,20 @@ namespace WhiteKnuckleTogether {
                 door.PlayMoveSound();
             door.State = state;
             door.Apply();
+        }
+
+        /// <summary>
+        /// Client only: a door that differs from the host's last word on it is set again, so no door stays shut here while it is
+        /// open for everyone else. A chamber's doors are each machine's own (see <see cref="AllowDoorChange"/>).
+        /// </summary>
+        private void ReconcileDoors() {
+            foreach (var pair in m_doorStates) {
+                var open = pair.Value == WKTGateState.Open;
+                if (!m_doors.TryGetValue(pair.Key, out var door) || door == null || door.IsOpen() == open || !m_startedDoors.Contains(door.GetInstanceID()) ||
+                    door.GetComponentInParent<M_Chamber>(true) != null) continue;
+                WKT.Instance.Logger.LogWarning($"Door {door.name} was {(open ? "shut" : "open")} here but not on the host. Set it again.");
+                SetDoor(door, open);
+            }
         }
 
         /// <summary>An animator only takes a bool while it runs: doors in levels that were inactive catch up here.</summary>
@@ -1205,7 +1233,8 @@ namespace WhiteKnuckleTogether {
                     LogGateChange(gate.Key, gate.Door, state, room);
                     SetDoor(gate.Door, m_open[i]);
                 }
-                SendDoorState(gate.Key, state);
+                // What it did, not what it was told: a locked gate does not move.
+                SendDoorState(gate.Key, gate.Door.IsOpen() ? WKTGateState.Open : WKTGateState.Closed);
             }
         }
 

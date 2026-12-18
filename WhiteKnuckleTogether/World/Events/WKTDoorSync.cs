@@ -85,6 +85,8 @@ namespace WhiteKnuckleTogether {
         private readonly List<(EventRef Reference, Transform? Argument)> m_waiting = new();
         /// <summary>Security field triggers the local player passed before everyone was through (see <see cref="UpdateWaitingPasses"/>).</summary>
         private readonly List<(EventRef Reference, Transform? Argument)> m_waitingPasses = new();
+        /// <summary>Door triggers the local player went through, and who has been in each one's box (see <see cref="UpdateWaitingDoors"/>).</summary>
+        private readonly List<(EventRef Reference, Transform? Argument, HashSet<byte> Passed)> m_waitingDoors = new();
         /// <summary>Room triggers the local player left while someone else was still inside (see <see cref="UpdateWaitingExits"/>).</summary>
         private readonly List<(EventRef Reference, Transform? Argument)> m_waitingExits = new();
         private WKTNetwork m_network = null!;
@@ -193,6 +195,7 @@ namespace WhiteKnuckleTogether {
                 m_oneWayDoors.Update();
                 UpdateWaitingStarts();
                 UpdateWaitingPasses();
+                UpdateWaitingDoors();
                 UpdateWaitingExits();
                 // Level scripting held back while the loader generated runs once it is done.
                 if (m_pendingApplied.Count > 0)
@@ -291,11 +294,13 @@ namespace WhiteKnuckleTogether {
                 var buildsBranch = WKTGatherCheck.CallsGenerator(unityEvent);
                 var listed = WKTGatherCheck.IsGroupStart(level.name, WKTGatherCheck.PathBelow(input.transform, level.transform), name, out var inZone, out var below,
                     out var zonePath, out var above);
+                var passedZone = name == nameof(UT_TriggerZone.onEnter) && WKTGatherCheck.IsPassedDoor(level.name, WKTGatherCheck.PathBelow(input.transform, level.transform)) &&
+                    input.TryGetComponent<BoxCollider>(out var doorBox) ? doorBox : null;
                 var zoneOwner = zonePath != null ? level.transform.Find(zonePath) : input.transform;
                 var gatherZone = inZone && zoneOwner != null && zoneOwner.TryGetComponent<BoxCollider>(out var box) ? box : null;
                 var reference = new EventRef(key, (byte)index, unityEvent, input, masks, name, levelId, WKTGatherCheck.WaitsForGroup(listed, buildsBranch, masks),
                     buildsBranch, drivesGoo, gatherZone, below, WKTGatherCheck.IsLoading(unityEvent), WKTGatherCheck.GetLoadPull(unityEvent),
-                    input is UT_TriggerZone && WKTGatherCheck.IsPassStart(level.name, WKTGatherCheck.PathBelow(input.transform, level.transform)), above);
+                    input is UT_TriggerZone && WKTGatherCheck.IsPassStart(level.name, WKTGatherCheck.PathBelow(input.transform, level.transform)), above, passedZone);
                 m_events[unityEvent] = reference;
                 m_eventsByKey[(key, (byte)index)] = reference;
             }
@@ -599,6 +604,14 @@ namespace WhiteKnuckleTogether {
                     m_waitingPasses.Add((reference, argument));
                 return false;
             }
+            // A door that shuts behind whoever walks through waits until everyone has.
+            if (reference.PassedZone != null && !m_network.Session.IsRace) {
+                if (!IsWaitingDoor(reference)) {
+                    m_waitingDoors.Add((reference, argument, new HashSet<byte>()));
+                    WKT.Instance.Logger.LogInfo($"{reference.Owner.name} waits for everyone to go through its door.");
+                }
+                return false;
+            }
             // A room's trigger that fires on every way out (the Core's mass stop) acts for the last one out, as in singleplayer.
             if (IsRoomExit(reference, out var room) && !m_network.Session.IsRace && WKTGatherCheck.AnyRemoteInZone(room)) {
                 if (!IsWaitingExit(reference))
@@ -789,6 +802,52 @@ namespace WhiteKnuckleTogether {
                 Apply(reference, argument, true);
                 Apply(reference, argument, false);
             }
+        }
+
+        /// <summary>
+        /// A door trigger the local player went through shuts its door once every living player has been in its box since. It
+        /// stays open rather than shut someone out, so it also waits for a player who got past some other way.
+        /// </summary>
+        private void UpdateWaitingDoors() {
+            for (var i = m_waitingDoors.Count - 1; i >= 0; i--) {
+                var (reference, argument, passed) = m_waitingDoors[i];
+                if (reference.Owner == null || reference.PassedZone == null || m_applied.WasApplied(reference.Key, reference.Index)) {
+                    m_waitingDoors.RemoveAt(i);
+                    continue;
+                }
+                if (!HaveAllPassed(reference.PassedZone, passed)) continue;
+                m_waitingDoors.RemoveAt(i);
+                WKT.Instance.Logger.LogInfo($"Everyone went through {reference.Owner.name}'s door.");
+                if (!Dispatch(reference, argument)) continue;
+                Apply(reference, argument, true);
+                Apply(reference, argument, false);
+            }
+        }
+
+        /// <summary>Adds whoever is in <paramref name="zone"/> now to <paramref name="passed"/>. True once it holds every living player.</summary>
+        private bool HaveAllPassed(BoxCollider zone, HashSet<byte> passed) {
+            var living = 0;
+            var through = 0;
+            if (ENT_Player.playerObject is { dead: false } local && m_network.LocalPlayer is { } localPlayer)
+                Count(localPlayer.Id, local.transform.position);
+            for (var i = 0; i < WKTPlayerPositions.RemoteCount; i++) {
+                if (!WKTPlayerPositions.IsRemoteDead(i))
+                    Count(WKTPlayerPositions.GetRemoteId(i), WKTPlayerPositions.GetRemotePosition(i));
+            }
+            return living > 0 && through == living;
+
+            void Count(byte id, Vector3 position) {
+                living++;
+                if (passed.Contains(id) || (WKTGatherCheck.IsInZone(zone, position) && passed.Add(id)))
+                    through++;
+            }
+        }
+
+        private bool IsWaitingDoor(EventRef reference) {
+            foreach (var (waiting, _, _) in m_waitingDoors) {
+                if (waiting == reference) return true;
+            }
+            return false;
         }
 
         /// <summary>A trigger that fires again on every exit, whose exit changes the shared world, and its box.</summary>
@@ -1317,12 +1376,16 @@ namespace WhiteKnuckleTogether {
             public readonly WKTLoadPull LoadPull;
             /// <summary>Sets off a security field, so only goes off once everyone passed its trigger (see <see cref="WKTGatherCheck.IsPassStart"/>).</summary>
             public readonly bool PassStart;
+            /// <summary>For a trigger that shuts a door everyone must have gone through, its box (see <see cref="WKTGatherCheck.IsPassedDoor"/>).</summary>
+            public readonly BoxCollider? PassedZone;
             /// <summary>A placed item's first pickup (see <see cref="IsLevelPickup"/>), which runs once even after the item is gone.</summary>
             public readonly bool Pickup;
 
             public EventRef(ulong key, byte index, UnityEventBase unityEvent, MonoBehaviour owner, WKTListenerMasks masks, string fieldName, int levelId,
                             bool groupStart = false, bool pullsGroup = false, bool drivesGoo = false, BoxCollider? zone = null, float zoneBelow = 0f,
-                            bool loads = false, WKTLoadPull loadPull = WKTLoadPull.None, bool passStart = false, bool zoneAbove = false) {
+                            bool loads = false, WKTLoadPull loadPull = WKTLoadPull.None, bool passStart = false, bool zoneAbove = false,
+                            BoxCollider? passedZone = null) {
+                PassedZone = passedZone;
                 GroupStart = groupStart;
                 PassStart = passStart;
                 Loads = loads;

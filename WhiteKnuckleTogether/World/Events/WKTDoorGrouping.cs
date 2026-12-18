@@ -95,15 +95,15 @@ namespace WhiteKnuckleTogether {
 
         /// <summary>
         /// Steps one player's latch on one gate. The first time a player is seen, such as a late joiner or everyone after a
-        /// change of host, they count as through if they are past it, or beside it in a later room, or beside a closed gate in
-        /// its own room: standing on a closed hatch, say. Beside an open gate in its own room is not enough: a side door can
-        /// lead into the room the players start in.
+        /// change of host, they count as through if they are past it, or beside a closed gate in its own room or a later one:
+        /// standing on a closed hatch, say. Beside an open gate is never enough: a room worked out from height alone, as for a
+        /// player in the Bazaar, can come out too far ahead where the route runs flat, and shut the gate on them for good.
         /// </summary>
         public static void UpdateLatch(ref WKTGateLatch latch, WKTGateSide side, int playerRoom, int gateRoom, bool gateOpen, float deltaTime) {
             if (!latch.Known) {
                 latch.Known = true;
                 latch.Through = side == WKTGateSide.Through ||
-                    (side == WKTGateSide.Near && gateRoom >= 0 && (playerRoom > gateRoom || (!gateOpen && playerRoom == gateRoom)));
+                    (side == WKTGateSide.Near && gateRoom >= 0 && !gateOpen && playerRoom >= gateRoom);
                 latch.BehindTime = 0f;
                 return;
             }

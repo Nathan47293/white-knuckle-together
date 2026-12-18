@@ -811,8 +811,15 @@ namespace WhiteKnuckleTogether {
         private void UpdateWaitingDoors() {
             for (var i = m_waitingDoors.Count - 1; i >= 0; i--) {
                 var (reference, argument, passed) = m_waitingDoors[i];
-                if (reference.Owner == null || reference.PassedZone == null || m_applied.WasApplied(reference.Key, reference.Index)) {
+                if (reference.Owner == null || reference.PassedZone == null) {
                     m_waitingDoors.RemoveAt(i);
+                    continue;
+                }
+                // Someone else's wait ended first and shut the door: only the local player's own part is left.
+                if (m_applied.WasApplied(reference.Key, reference.Index)) {
+                    m_waitingDoors.RemoveAt(i);
+                    if (reference.Masks.HasLocal)
+                        Apply(reference, argument, false);
                     continue;
                 }
                 if (!HaveAllPassed(reference.PassedZone, passed)) continue;
@@ -826,6 +833,8 @@ namespace WhiteKnuckleTogether {
 
         /// <summary>Adds whoever is in <paramref name="zone"/> now to <paramref name="passed"/>. True once it holds every living player.</summary>
         private bool HaveAllPassed(BoxCollider zone, HashSet<byte> passed) {
+            // A new host does not know where a player still reconnecting is: they may be on the near side.
+            if (m_network.AwaitingReconnectCount > 0) return false;
             var living = 0;
             var through = 0;
             if (ENT_Player.playerObject is { dead: false } local && m_network.LocalPlayer is { } localPlayer)

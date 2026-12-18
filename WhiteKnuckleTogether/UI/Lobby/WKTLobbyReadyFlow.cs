@@ -51,6 +51,8 @@ namespace WhiteKnuckleTogether {
             m_network.OnPlayerConnected += m_onPlayer;
             m_network.OnPlayerDisconnected += m_onPlayer;
             m_network.OnHostChanged += m_onPickingChanged;
+            // A panel opened before shows before hosting starts again, and Start does not run twice: without this, no Escape button.
+            m_network.OnHostStarted += m_onPickingChanged;
             ApplyPicking();
             OnReadyChanged();
         }
@@ -66,6 +68,7 @@ namespace WhiteKnuckleTogether {
             m_network.OnPlayerConnected -= m_onPlayer;
             m_network.OnPlayerDisconnected -= m_onPlayer;
             m_network.OnHostChanged -= m_onPickingChanged;
+            m_network.OnHostStarted -= m_onPickingChanged;
             m_network.SetLocalReady(false);
         }
 

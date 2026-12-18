@@ -2,6 +2,9 @@
 
 Online multiplayer for [White Knuckle](https://store.steampowered.com/app/3195790/White_Knuckle/), for up to 4 players, over Steam lobbies.
 
+> [!NOTE]
+> This is an unofficial update of [White Knuckle Together](https://github.com/Nephren-ctrl/white-knuckle-together) by Nephren-ctrl, who made the mod. It adds support for the 18 December 2026 version of the game and fixes for doors that locked a player out. Its version, 0.2.7.1, only works in lobbies where everyone uses it.
+
 > [!WARNING]
 > This mod is a work in progress and there will be bugs. Every player in a lobby needs the same version of the mod.
 
@@ -26,7 +29,7 @@ Singleplayer is entirely unaffected.
 ### Manual
 
 1. Install [BepInEx 5](https://thunderstore.io/c/white-knuckle/p/BepInEx/BepInExPack/) (BepInExPack 5.4.2305) into your White Knuckle folder and launch the game once.
-2. Download the latest zip from [Releases](https://github.com/Nephren-ctrl/WKT/releases).
+2. Download the latest zip from [this update's releases](https://github.com/Nathan47293/white-knuckle-together/releases) (the original project's releases do not work with the 18 December version of the game).
 3. Extract it into `White Knuckle/BepInEx/plugins/`. Inside the plugins folder, there should be a folder called `WhiteKnuckleTogether` containing `WhiteKnuckleTogether.dll`, `opus.dll` and `wkt.bundle`.
 4. Launch the game. Multiplayer is in the play menu.
 

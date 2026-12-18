@@ -176,6 +176,39 @@ namespace WhiteKnuckleTogether {
             ("M3_Habitation_Lab_08", "Security Zone/Prop_Button_03_Start")
         };
 
+        /// <summary>
+        /// Triggers that shut a door behind whoever walks through first, by level and path: the Nest's blue doors and its first
+        /// silo door. Each goes off only once every living player has been in its box, at any time, so players may go through
+        /// minutes apart and nobody is shut out. Found by listing every player trigger in the game's levels that shuts a door.
+        /// </summary>
+        private static readonly (string Level, string Path)[] s_passedDoors = {
+            ("Campaign_Interlude_Diver_To_Nest_SafeArea", "Scripting/Trigger - Enter Level"),
+            ("M5_Nest_HotZone_Intro_01", "Trigger - Door Close"),
+            ("M5_Nest_Infested_01", "Entities/Props/TEMP: Door Close Trigger"),
+            ("M5_Nest_Infested_01", "Entities/Props/Doors/ENV_Hunter_StopperDoor/Close Trigger"),
+            ("M5_Nest_Infested_02", "Entities/Props/Doors/TEMP: Door Close Trigger"),
+            ("M5_Nest_Infested_02", "Entities/Props/ENV_Hunter_StopperDoor/Close Trigger"),
+            ("M5_Nest_Infested_03", "Entities/TEMP: Door Close Trigger"),
+            ("M5_Nest_Infested_04", "Entities/Props/Doors/TEMP: Door Close Trigger"),
+            ("M5_Nest_Infested_05", "Hunter-Controllers/TEMP: Door Close Trigger"),
+            ("M5_Nest_Infested_Chase_01", "Entities/Props/Doors/TEMP: Door Close Trigger"),
+            ("M5_Nest_Infested_Chase_01", "Entities/Props/ENV_Hunter_StopperDoor/Close Trigger"),
+            ("M5_Nest_Infested_Chase_02", "Entities/Props/Doors/TEMP: Door Close Trigger"),
+            ("M5_Nest_Infested_Chase_02", "Entities/Props/ENV_Hunter_StopperDoor/Close Trigger"),
+            ("M5_Nest_Infested_Entrance_01", "Scripting/Trigger-ClearOtherBranches"),
+            ("M5_Nest_Infested_HunterIntro_01", "Entities/Props/Doors/TEMP: Door Close Trigger"),
+            ("M5_Nest_Infested_HunterIntro_01", "Entities/Props/SiloDoor/Door_Silo_Large_01/Close Trigger"),
+            ("M5_Nest_Transition_Infested_To_Trough_01", "Entities/Props/ENV_Hunter_StopperDoor/Close Trigger")
+        };
+
+        /// <summary>Whether a level input shuts a door everyone must have gone through first (see <see cref="s_passedDoors"/>).</summary>
+        public static bool IsPassedDoor(string levelName, string inputPath) {
+            foreach (var (level, path) in s_passedDoors) {
+                if (levelName.StartsWith(level, StringComparison.Ordinal) && inputPath == path) return true;
+            }
+            return false;
+        }
+
         /// <summary>Whether a level input sets off a security field (see <see cref="s_passStarts"/>), by its whole path below the level.</summary>
         public static bool IsPassStart(string levelName, string inputPath) {
             foreach (var (level, path) in s_passStarts) {

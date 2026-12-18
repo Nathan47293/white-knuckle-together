@@ -85,6 +85,8 @@ namespace WhiteKnuckleTogether {
         private readonly List<(EventRef Reference, Transform? Argument)> m_waiting = new();
         /// <summary>Security field triggers the local player passed before everyone was through (see <see cref="UpdateWaitingPasses"/>).</summary>
         private readonly List<(EventRef Reference, Transform? Argument)> m_waitingPasses = new();
+        /// <summary>Door triggers the local player went through, and who has been in each one's box (see <see cref="UpdateWaitingDoors"/>).</summary>
+        private readonly List<(EventRef Reference, Transform? Argument, HashSet<byte> Passed)> m_waitingDoors = new();
         /// <summary>Room triggers the local player left while someone else was still inside (see <see cref="UpdateWaitingExits"/>).</summary>
         private readonly List<(EventRef Reference, Transform? Argument)> m_waitingExits = new();
         private WKTNetwork m_network = null!;
@@ -193,6 +195,7 @@ namespace WhiteKnuckleTogether {
                 m_oneWayDoors.Update();
                 UpdateWaitingStarts();
                 UpdateWaitingPasses();
+                UpdateWaitingDoors();
                 UpdateWaitingExits();
                 // Level scripting held back while the loader generated runs once it is done.
                 if (m_pendingApplied.Count > 0)
@@ -202,6 +205,8 @@ namespace WhiteKnuckleTogether {
             m_nextGrouping = Time.unscaledTime + 1f / GROUPING_RATE;
             if (IsHost)
                 UpdateGrouping();
+            else
+                ReconcileDoors();
             ReconcileAnimatedDoors();
         }
 
@@ -289,11 +294,13 @@ namespace WhiteKnuckleTogether {
                 var buildsBranch = WKTGatherCheck.CallsGenerator(unityEvent);
                 var listed = WKTGatherCheck.IsGroupStart(level.name, WKTGatherCheck.PathBelow(input.transform, level.transform), name, out var inZone, out var below,
                     out var zonePath, out var above);
+                var passedZone = name == nameof(UT_TriggerZone.onEnter) && WKTGatherCheck.IsPassedDoor(level.name, WKTGatherCheck.PathBelow(input.transform, level.transform)) &&
+                    input.TryGetComponent<BoxCollider>(out var doorBox) ? doorBox : null;
                 var zoneOwner = zonePath != null ? level.transform.Find(zonePath) : input.transform;
                 var gatherZone = inZone && zoneOwner != null && zoneOwner.TryGetComponent<BoxCollider>(out var box) ? box : null;
                 var reference = new EventRef(key, (byte)index, unityEvent, input, masks, name, levelId, WKTGatherCheck.WaitsForGroup(listed, buildsBranch, masks),
                     buildsBranch, drivesGoo, gatherZone, below, WKTGatherCheck.IsLoading(unityEvent), WKTGatherCheck.GetLoadPull(unityEvent),
-                    input is UT_TriggerZone && WKTGatherCheck.IsPassStart(level.name, WKTGatherCheck.PathBelow(input.transform, level.transform)), above);
+                    input is UT_TriggerZone && WKTGatherCheck.IsPassStart(level.name, WKTGatherCheck.PathBelow(input.transform, level.transform)), above, passedZone);
                 m_events[unityEvent] = reference;
                 m_eventsByKey[(key, (byte)index)] = reference;
             }
@@ -597,6 +604,14 @@ namespace WhiteKnuckleTogether {
                     m_waitingPasses.Add((reference, argument));
                 return false;
             }
+            // A door that shuts behind whoever walks through waits until everyone has.
+            if (reference.PassedZone != null && !m_network.Session.IsRace) {
+                if (!IsWaitingDoor(reference)) {
+                    m_waitingDoors.Add((reference, argument, new HashSet<byte>()));
+                    WKT.Instance.Logger.LogInfo($"{reference.Owner.name} waits for everyone to go through its door.");
+                }
+                return false;
+            }
             // A room's trigger that fires on every way out (the Core's mass stop) acts for the last one out, as in singleplayer.
             if (IsRoomExit(reference, out var room) && !m_network.Session.IsRace && WKTGatherCheck.AnyRemoteInZone(room)) {
                 if (!IsWaitingExit(reference))
@@ -789,6 +804,61 @@ namespace WhiteKnuckleTogether {
             }
         }
 
+        /// <summary>
+        /// A door trigger the local player went through shuts its door once every living player has been in its box since. It
+        /// stays open rather than shut someone out, so it also waits for a player who got past some other way.
+        /// </summary>
+        private void UpdateWaitingDoors() {
+            for (var i = m_waitingDoors.Count - 1; i >= 0; i--) {
+                var (reference, argument, passed) = m_waitingDoors[i];
+                if (reference.Owner == null || reference.PassedZone == null) {
+                    m_waitingDoors.RemoveAt(i);
+                    continue;
+                }
+                // Someone else's wait ended first and shut the door: only the local player's own part is left.
+                if (m_applied.WasApplied(reference.Key, reference.Index)) {
+                    m_waitingDoors.RemoveAt(i);
+                    if (reference.Masks.HasLocal)
+                        Apply(reference, argument, false);
+                    continue;
+                }
+                if (!HaveAllPassed(reference.PassedZone, passed)) continue;
+                m_waitingDoors.RemoveAt(i);
+                WKT.Instance.Logger.LogInfo($"Everyone went through {reference.Owner.name}'s door.");
+                if (!Dispatch(reference, argument)) continue;
+                Apply(reference, argument, true);
+                Apply(reference, argument, false);
+            }
+        }
+
+        /// <summary>Adds whoever is in <paramref name="zone"/> now to <paramref name="passed"/>. True once it holds every living player.</summary>
+        private bool HaveAllPassed(BoxCollider zone, HashSet<byte> passed) {
+            // A new host does not know where a player still reconnecting is: they may be on the near side.
+            if (m_network.AwaitingReconnectCount > 0) return false;
+            var living = 0;
+            var through = 0;
+            if (ENT_Player.playerObject is { dead: false } local && m_network.LocalPlayer is { } localPlayer)
+                Count(localPlayer.Id, local.transform.position);
+            for (var i = 0; i < WKTPlayerPositions.RemoteCount; i++) {
+                if (!WKTPlayerPositions.IsRemoteDead(i))
+                    Count(WKTPlayerPositions.GetRemoteId(i), WKTPlayerPositions.GetRemotePosition(i));
+            }
+            return living > 0 && through == living;
+
+            void Count(byte id, Vector3 position) {
+                living++;
+                if (passed.Contains(id) || (WKTGatherCheck.IsInZone(zone, position) && passed.Add(id)))
+                    through++;
+            }
+        }
+
+        private bool IsWaitingDoor(EventRef reference) {
+            foreach (var (waiting, _, _) in m_waitingDoors) {
+                if (waiting == reference) return true;
+            }
+            return false;
+        }
+
         /// <summary>A trigger that fires again on every exit, whose exit changes the shared world, and its box.</summary>
         private static bool IsRoomExit(EventRef reference, out BoxCollider room) {
             room = null!;
@@ -939,10 +1009,12 @@ namespace WhiteKnuckleTogether {
                 m_groupStarts[(reference.Key, reference.Index)] = Time.unscaledTime;
             }
             if (!m_applied.Record(reference.Key, reference.Index, reference.LevelId, IsOnce(reference))) return;
+            // Before it runs here, as in OnHostInvoke: the doors it moves are sent as they move, and a client must have
+            // unlocked one by then.
+            BroadcastApplied(reference);
             DropWaitingExit(reference);
             Apply(reference, reference.Owner != null ? reference.Owner.transform : null, true);
             LockingLever(reference)?.SetLocked(true);
-            BroadcastApplied(reference);
         }
 
         /// <summary>
@@ -1125,16 +1197,26 @@ namespace WhiteKnuckleTogether {
             Buttons.SendAll(player);
         }
 
-        private static void SetDoor(UT_Door door, bool open) {
+        /// <summary>
+        /// Opens or closes a door. The game ignores both on a locked door, but a client follows the host's door whatever its own
+        /// lock says: the host's was not locked when it moved.
+        /// </summary>
+        private void SetDoor(UT_Door door, bool open) {
             if (door.IsOpen() == open) return;
+            var locked = door.locked;
             IsDriving = true;
             try {
+                if (!IsHost)
+                    door.locked = false;
                 if (open)
                     door.Open();
                 else
                     door.Close();
             }
             finally {
+                // Unless its own open or close event changed the lock.
+                if (!IsHost && !door.locked)
+                    door.locked = locked;
                 IsDriving = false;
             }
         }
@@ -1146,6 +1228,20 @@ namespace WhiteKnuckleTogether {
                 door.PlayMoveSound();
             door.State = state;
             door.Apply();
+        }
+
+        /// <summary>
+        /// Client only: a door that differs from the host's last word on it is set again, so no door stays shut here while it is
+        /// open for everyone else. A chamber's doors are each machine's own (see <see cref="AllowDoorChange"/>).
+        /// </summary>
+        private void ReconcileDoors() {
+            foreach (var pair in m_doorStates) {
+                var open = pair.Value == WKTGateState.Open;
+                if (!m_doors.TryGetValue(pair.Key, out var door) || door == null || door.IsOpen() == open || !m_startedDoors.Contains(door.GetInstanceID()) ||
+                    door.GetComponentInParent<M_Chamber>(true) != null) continue;
+                WKT.Instance.Logger.LogWarning($"Door {door.name} was {(open ? "shut" : "open")} here but not on the host. Set it again.");
+                SetDoor(door, open);
+            }
         }
 
         /// <summary>An animator only takes a bool while it runs: doors in levels that were inactive catch up here.</summary>
@@ -1205,7 +1301,8 @@ namespace WhiteKnuckleTogether {
                     LogGateChange(gate.Key, gate.Door, state, room);
                     SetDoor(gate.Door, m_open[i]);
                 }
-                SendDoorState(gate.Key, state);
+                // What it did, not what it was told: a locked gate does not move.
+                SendDoorState(gate.Key, gate.Door.IsOpen() ? WKTGateState.Open : WKTGateState.Closed);
             }
         }
 
@@ -1288,12 +1385,16 @@ namespace WhiteKnuckleTogether {
             public readonly WKTLoadPull LoadPull;
             /// <summary>Sets off a security field, so only goes off once everyone passed its trigger (see <see cref="WKTGatherCheck.IsPassStart"/>).</summary>
             public readonly bool PassStart;
+            /// <summary>For a trigger that shuts a door everyone must have gone through, its box (see <see cref="WKTGatherCheck.IsPassedDoor"/>).</summary>
+            public readonly BoxCollider? PassedZone;
             /// <summary>A placed item's first pickup (see <see cref="IsLevelPickup"/>), which runs once even after the item is gone.</summary>
             public readonly bool Pickup;
 
             public EventRef(ulong key, byte index, UnityEventBase unityEvent, MonoBehaviour owner, WKTListenerMasks masks, string fieldName, int levelId,
                             bool groupStart = false, bool pullsGroup = false, bool drivesGoo = false, BoxCollider? zone = null, float zoneBelow = 0f,
-                            bool loads = false, WKTLoadPull loadPull = WKTLoadPull.None, bool passStart = false, bool zoneAbove = false) {
+                            bool loads = false, WKTLoadPull loadPull = WKTLoadPull.None, bool passStart = false, bool zoneAbove = false,
+                            BoxCollider? passedZone = null) {
+                PassedZone = passedZone;
                 GroupStart = groupStart;
                 PassStart = passStart;
                 Loads = loads;

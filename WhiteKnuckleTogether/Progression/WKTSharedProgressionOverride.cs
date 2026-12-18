@@ -89,9 +89,10 @@ namespace WhiteKnuckleTogether {
                 saveData.SetupGamemode(s_runGamemodeName);
                 gameMode = FindGameMode(saveData, s_runGamemodeName)!;
             }
-            gameMode.activeSettings ??= new List<string>();
+            gameMode.activeSettings ??= new List<GamemodeSetting.GamemodeSettingSaveData>();
             gameMode.activeSettings.Clear();
-            gameMode.activeSettings.AddRange(s_runSettings);
+            foreach (var id in s_runSettings)
+                gameMode.activeSettings.Add(new GamemodeSetting.GamemodeSettingSaveData { id = id, state = true, data = new List<string>() });
         }
 
         /// <summary>Unlike SaveData.GetGameMode, never logs to the console or creates the entry.</summary>

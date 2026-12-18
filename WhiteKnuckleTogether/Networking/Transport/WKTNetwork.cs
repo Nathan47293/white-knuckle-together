@@ -527,6 +527,14 @@ namespace WhiteKnuckleTogether {
                 WKT.Instance.Logger.LogError("Cannot invite friends. Lobby does not exist.");
                 return;
             }
+            // Steam ignores the request below, with no error, when the player turned its overlay off.
+            if (!SteamUtils.IsOverlayEnabled) {
+                WKT.Instance.Logger.LogInfo("The Steam overlay is off. Offering the Steam friends list instead.");
+                WKTAlert.ShowConfirm("Steam overlay is off",
+                    "Invite from your Steam friends list instead: right-click a friend, then Invite to Lobby.",
+                    "Open friends", () => UnityEngine.Application.OpenURL("steam://open/friends"));
+                return;
+            }
             SteamFriends.OpenGameInviteOverlay(m_lobby.Id);
         }
 

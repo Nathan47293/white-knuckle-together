@@ -2,6 +2,9 @@
 
 Online multiplayer for [White Knuckle](https://store.steampowered.com/app/3195790/White_Knuckle/), for up to 4 players, over Steam lobbies.
 
+> [!NOTE]
+> This is an unofficial update of [White Knuckle Together](https://github.com/Nephren-ctrl/white-knuckle-together) by Nephren-ctrl, who made the mod. It adds support for the 18 December 2026 version of the game and fixes for doors that locked a player out. Its version, 0.2.7.1, only works in lobbies where everyone uses it.
+
 > [!WARNING]
 > This mod is a work in progress and there will be bugs. Every player in a lobby needs the same version of the mod.
 
